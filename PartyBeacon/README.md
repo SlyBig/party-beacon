@@ -1,4 +1,3 @@
-Attempting to perform the InitializeDefaultDrives operation on the 'FileSystem' provider failed.
 # Party Beacon
 
 Party Beacon is a local-only addon for World of Warcraft: Forever 1.60.1
