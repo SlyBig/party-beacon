@@ -1,8 +1,10 @@
 local addonName, addon = ...
 local events = CreateFrame("Frame")
 local markers = {}
+local partySlots = {}
 local refreshQueued = false
 local mediaPath = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
+local friendlyNameplatesCVar = "nameplateShowFriendlyPlayers"
 
 addon.shapes = { "Chevron", "Diamond", "Dot" }
 addon.colorModes = { "Custom", "Class", "Party slot" }
@@ -44,6 +46,7 @@ local function loadSettings(saved)
     local color = type(saved.color) == "table" and saved.color or {}
     return {
         enabled = saved.enabled ~= false,
+        showNumbers = saved.showNumbers == true,
         shape = choice(saved.shape, addon.shapes),
         colorMode = choice(saved.colorMode, addon.colorModes),
         size = bounded(saved.size, 16, unpack(addon.sizeRange)),
@@ -71,6 +74,10 @@ function addon.CreateMarker(parent)
 
     marker.fill = marker:CreateTexture(nil, "OVERLAY")
     marker.fill:SetAllPoints()
+    marker.number = marker:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    marker.number:SetPoint("BOTTOMLEFT", marker, "CENTER", 3, 1)
+    marker.number:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
+    marker.number:SetTextColor(1, 1, 1)
     return marker
 end
 
@@ -98,6 +105,8 @@ function addon.StyleMarker(marker, anchor, slot, partyUnit)
     marker.outline:SetTexture(texture .. "Outline.tga")
     marker.fill:SetTexture(texture .. "Fill.tga")
     marker.fill:SetVertexColor(markerColor(slot, partyUnit))
+    marker.number:SetText(tostring(slot))
+    marker.number:SetShown(settings.showNumbers)
 end
 
 local function hideMarker(marker)
@@ -117,46 +126,97 @@ local function findPartySlot(unit, partyGuids)
     end
 end
 
-local function visiblePartyPlates()
-    local plates = {}
-    -- The first release is for outdoor five-player parties.
-    if not addon.settings.enabled or not IsInGroup() or IsInRaid() or IsInInstance() then
-        return plates
+local function updatePartySlots()
+    if not IsInGroup() or IsInRaid() then
+        partySlots = {}
+        return {}
     end
 
-    local partyGuids = {}
     local playerGuid = UnitGUID("player")
     if not isReadable(playerGuid) or not playerGuid then
-        return plates
+        return {}
     end
-    for slot = 1, 4 do
-        local guid = UnitGUID("party" .. slot)
-        if isReadable(guid) and guid and guid ~= playerGuid then
-            partyGuids[guid] = slot
+    local unitsByGuid, orderedGuids = {}, {}
+    for index = 1, GetNumSubgroupMembers() do
+        local unit = "party" .. index
+        local guid = UnitGUID(unit)
+        if not isReadable(guid) or not guid then
+            return {}
+        end
+        if guid ~= playerGuid and not unitsByGuid[guid] then
+            unitsByGuid[guid] = unit
+            orderedGuids[#orderedGuids + 1] = guid
         end
     end
 
+    local partyGuids = {}
+    for slot = 1, 4 do
+        local guid = partySlots[slot]
+        if guid and unitsByGuid[guid] then
+            partyGuids[guid] = slot
+        else
+            partySlots[slot] = nil
+        end
+    end
+    local nextSlot = 1
+    for _, guid in ipairs(orderedGuids) do
+        if not partyGuids[guid] then
+            while partySlots[nextSlot] do
+                nextSlot = nextSlot + 1
+            end
+            partySlots[nextSlot] = guid
+            partyGuids[guid] = nextSlot
+        end
+    end
+    return partyGuids, unitsByGuid
+end
+
+local function friendlyNameplateSetting()
+    local value = C_CVar.GetCVar(friendlyNameplatesCVar)
+    if value == nil then
+        value = C_CVar.GetCVar("nameplateShowFriends")
+    end
+    return value
+end
+
+local function visiblePartyPlates(partyGuids, unitsByGuid)
+    local plates, eligibleCount, shownCount = {}, 0, 0
+    if not next(partyGuids) or friendlyNameplateSetting() == "0" then
+        return plates, eligibleCount, shownCount
+    end
     for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
         if not plate:IsForbidden() and plate:IsShown() then
             local unit = plate:GetUnit()
             local slot = findPartySlot(unit, partyGuids)
-            if slot then
+            if slot and not plates[slot] then
+                eligibleCount = eligibleCount + 1
                 local raidIcon = GetRaidTargetIndex(unit)
-                if isReadable(raidIcon) and not raidIcon then
-                    plates[slot] = { plate = plate, unit = unit }
+                local canMark = isReadable(raidIcon) and not raidIcon
+                plates[slot] = {
+                    plate = plate,
+                    unit = unit,
+                    partyUnit = unitsByGuid[partySlots[slot]],
+                    canMark = canMark,
+                }
+                if canMark then
+                    shownCount = shownCount + 1
                 end
             end
         end
     end
-    return plates
+    return plates, eligibleCount, shownCount
 end
 
 function addon.RefreshMarkers()
-    local plates = visiblePartyPlates()
+    local partyGuids, unitsByGuid = updatePartySlots()
+    local plates = {}
+    if addon.settings.enabled and not IsInInstance() then
+        plates = visiblePartyPlates(partyGuids, unitsByGuid)
+    end
     for slot = 1, 4 do
         local entry = plates[slot]
         local marker = markers[slot]
-        if entry then
+        if entry and entry.canMark then
             if not marker then
                 marker = addon.CreateMarker(UIParent)
                 markers[slot] = marker
@@ -164,12 +224,33 @@ function addon.RefreshMarkers()
             marker:SetParent(entry.plate)
             marker:SetFrameLevel(entry.plate:GetFrameLevel() + 5)
             marker.unit = entry.unit
-            addon.StyleMarker(marker, entry.plate, slot, "party" .. slot)
+            addon.StyleMarker(marker, entry.plate, slot, entry.partyUnit)
             marker:Show()
         elseif marker and marker.unit then
             hideMarker(marker)
         end
     end
+end
+
+function addon.PrintStatus()
+    local setting = friendlyNameplateSetting()
+    local nameplates = setting == "1" and "on" or setting == "0" and "off" or "unknown"
+    local enabled = addon.settings.enabled
+    local partyGuids, unitsByGuid = updatePartySlots()
+    local visible, shown = 0, 0
+    local scope = "open-world party"
+    if IsInInstance() then
+        scope = "markers unavailable in instances"
+    elseif IsInRaid() then
+        scope = "markers unavailable in raids"
+    elseif not IsInGroup() then
+        scope = "solo"
+    else
+        local _
+        _, visible, shown = visiblePartyPlates(partyGuids, unitsByGuid)
+    end
+    print(("Party Beacon: %s. Friendly player nameplates: %s."):format(enabled and "enabled" or "disabled", nameplates))
+    print(("Party Beacon: %s. Visible party nameplates: %d. Markers shown: %d."):format(scope, visible, enabled and shown or 0))
 end
 
 function addon.ResetSettings()
@@ -203,6 +284,9 @@ events:SetScript("OnEvent", function(_, event, unit)
                 hideMarker(marker)
             end
         end
+    elseif event == "CVAR_UPDATE" and unit ~= friendlyNameplatesCVar
+        and unit ~= "nameplateShowFriends" and unit ~= "nameplateShowOnlyNameForFriendlyPlayerUnits" then
+        return
     end
     if addon.settings then
         queueRefresh()
@@ -217,6 +301,7 @@ for _, event in ipairs({
     "NAME_PLATE_UNIT_REMOVED",
     "RAID_TARGET_UPDATE",
     "PLAYER_REGEN_ENABLED",
+    "CVAR_UPDATE",
 }) do
     events:RegisterEvent(event)
 end

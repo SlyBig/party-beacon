@@ -46,6 +46,9 @@ function addon.RegisterSettings()
     local enabled = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
     enabled:SetPoint("TOPLEFT", 15, -71)
     label(panel, "Show party markers", 48, -79)
+    local showNumbers = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    showNumbers:SetPoint("TOPLEFT", 190, -71)
+    label(panel, "Show party numbers", 222, -79)
 
     label(panel, "Shape", 20, -119)
     local shape = button(panel, "", 142, 130, -113)
@@ -65,12 +68,14 @@ function addon.RegisterSettings()
         previews[slot] = { anchor = sample, marker = addon.CreateMarker(panel) }
     end
     local reset = button(panel, "Reset defaults", 120, 20, -402)
+    local status = button(panel, "Show status in chat", 145, 150, -402)
 
     local updating = false
     local function updatePanel()
         local settings = addon.settings
         updating = true
         enabled:SetChecked(settings.enabled)
+        showNumbers:SetChecked(settings.showNumbers)
         shape:SetText(settings.shape)
         colorMode:SetText(settings.colorMode)
         chooseColor:SetEnabled(settings.colorMode == "Custom")
@@ -92,6 +97,10 @@ function addon.RegisterSettings()
 
     enabled:SetScript("OnClick", function(control)
         addon.settings.enabled = not not control:GetChecked()
+        apply()
+    end)
+    showNumbers:SetScript("OnClick", function(control)
+        addon.settings.showNumbers = not not control:GetChecked()
         apply()
     end)
     shape:SetScript("OnClick", function()
@@ -135,13 +144,18 @@ function addon.RegisterSettings()
         addon.ResetSettings()
         apply()
     end)
+    status:SetScript("OnClick", addon.PrintStatus)
 
     panel:SetScript("OnShow", updatePanel)
     local category = Settings.RegisterCanvasLayoutCategory(panel, "Party Beacon")
     Settings.RegisterAddOnCategory(category)
 
     SLASH_PARTYBEACON1 = "/partybeacon"
-    SlashCmdList.PARTYBEACON = function()
-        Settings.OpenToCategory(category:GetID())
+    SlashCmdList.PARTYBEACON = function(message)
+        if message:match("^%s*(.-)%s*$"):lower() == "status" then
+            addon.PrintStatus()
+        else
+            Settings.OpenToCategory(category:GetID())
+        end
     end
 end

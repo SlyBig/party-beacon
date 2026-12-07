@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Party Beacon
 ## Notes: Custom overhead markers for nearby party members in WoW Forever.
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariables: PartyBeaconDB
 
 Core.lua
