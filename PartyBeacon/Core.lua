@@ -46,6 +46,7 @@ local function loadSettings(saved)
     local color = type(saved.color) == "table" and saved.color or {}
     return {
         enabled = saved.enabled ~= false,
+        alwaysCompass = saved.alwaysCompass == true,
         showNumbers = saved.showNumbers == true,
         shape = choice(saved.shape, addon.shapes),
         colorMode = choice(saved.colorMode, addon.colorModes),
@@ -62,6 +63,7 @@ end
 local function isReadable(value)
     return not issecretvalue or not issecretvalue(value)
 end
+addon.IsReadable = isReadable
 
 function addon.CreateMarker(parent)
     local marker = CreateFrame("Frame", nil, parent)
@@ -81,7 +83,7 @@ function addon.CreateMarker(parent)
     return marker
 end
 
-local function markerColor(slot, partyUnit)
+function addon.MarkerColor(slot, partyUnit)
     local settings = addon.settings
     if settings.colorMode == "Party slot" then
         return unpack(slotColors[slot])
@@ -104,7 +106,7 @@ function addon.StyleMarker(marker, anchor, slot, partyUnit)
     marker:SetPoint("BOTTOM", anchor, "TOP", 0, settings.height)
     marker.outline:SetTexture(texture .. "Outline.tga")
     marker.fill:SetTexture(texture .. "Fill.tga")
-    marker.fill:SetVertexColor(markerColor(slot, partyUnit))
+    marker.fill:SetVertexColor(addon.MarkerColor(slot, partyUnit))
     marker.number:SetText(tostring(slot))
     marker.number:SetShown(settings.showNumbers)
 end
@@ -172,16 +174,23 @@ local function updatePartySlots()
 end
 
 local function friendlyNameplateSetting()
+    if not C_CVar or not C_CVar.GetCVar then return end
     local value = C_CVar.GetCVar(friendlyNameplatesCVar)
+    if not isReadable(value) then return end
     if value == nil then
         value = C_CVar.GetCVar("nameplateShowFriends")
     end
-    return value
+    if isReadable(value) then return value end
+end
+
+local function useCompass()
+    return addon.settings.alwaysCompass or friendlyNameplateSetting() ~= "1"
+        or not C_NamePlate or not C_NamePlate.GetNamePlates
 end
 
 local function visiblePartyPlates(partyGuids, unitsByGuid)
     local plates, eligibleCount, shownCount = {}, 0, 0
-    if not next(partyGuids) or friendlyNameplateSetting() == "0" then
+    if not next(partyGuids) then
         return plates, eligibleCount, shownCount
     end
     for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
@@ -210,7 +219,10 @@ end
 function addon.RefreshMarkers()
     local partyGuids, unitsByGuid = updatePartySlots()
     local plates = {}
-    if addon.settings.enabled and not IsInInstance() then
+    local active = addon.settings.enabled and not IsInInstance() and next(partyGuids)
+    local compass = active and useCompass()
+    addon.UpdateCompass(compass and unitsByGuid, partySlots)
+    if active and not compass then
         plates = visiblePartyPlates(partyGuids, unitsByGuid)
     end
     for slot = 1, 4 do
@@ -239,17 +251,20 @@ function addon.PrintStatus()
     local partyGuids, unitsByGuid = updatePartySlots()
     local visible, shown = 0, 0
     local scope = "open-world party"
+    print(("Party Beacon: %s. Friendly player nameplates: %s."):format(enabled and "enabled" or "disabled", nameplates))
     if IsInInstance() then
         scope = "markers unavailable in instances"
     elseif IsInRaid() then
         scope = "markers unavailable in raids"
     elseif not IsInGroup() then
         scope = "solo"
+    elseif useCompass() then
+        print(("Party Beacon: compass. Directions shown: %d."):format(addon.CompassCount()))
+        return
     else
         local _
         _, visible, shown = visiblePartyPlates(partyGuids, unitsByGuid)
     end
-    print(("Party Beacon: %s. Friendly player nameplates: %s."):format(enabled and "enabled" or "disabled", nameplates))
     print(("Party Beacon: %s. Visible party nameplates: %d. Markers shown: %d."):format(scope, visible, enabled and shown or 0))
 end
 
@@ -278,6 +293,8 @@ events:SetScript("OnEvent", function(_, event, unit)
         addon.settings = PartyBeaconDB
         addon.RegisterSettings()
         events:UnregisterEvent(event)
+    elseif event == "UNIT_NAME_UPDATE" and (not isReadable(unit) or not unit or not unit:match("^party%d$")) then
+        return
     elseif event == "NAME_PLATE_UNIT_REMOVED" and isReadable(unit) then
         for _, marker in pairs(markers) do
             if marker.unit == unit then
@@ -297,6 +314,7 @@ for _, event in ipairs({
     "ADDON_LOADED",
     "PLAYER_ENTERING_WORLD",
     "GROUP_ROSTER_UPDATE",
+    "UNIT_NAME_UPDATE",
     "NAME_PLATE_UNIT_ADDED",
     "NAME_PLATE_UNIT_REMOVED",
     "RAID_TARGET_UPDATE",

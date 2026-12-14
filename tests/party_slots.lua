@@ -9,12 +9,23 @@ local enabledNameplates = "1"
 local inInstance = false
 local inRaid = false
 local eventFrame
+local compass
+local positions = { player = { 100, 100, 0, 1 }, party1 = { 110, 100, 0, 1 }, party2 = { 100, 90, 0, 1 } }
+local facing = 0
+local secret = {}
+local offline = {}
+function issecretvalue(value) return value == secret end
+function UnitName(unit) return UnitGUID(unit) end
+function UnitPosition(unit) return unpack(positions[unit] or {}) end
+function GetPlayerFacing() return facing end
+function UnitIsConnected(unit) return not offline[unit] end
 local noop = function() end
 
 local function region()
     return setmetatable({
         SetText = function(self, text) self.text = text end,
         SetShown = function(self, shown) self.shown = shown end,
+        SetRotation = function(self, angle) self.rotation = angle end,
     }, { __index = function() return noop end })
 end
 
@@ -24,7 +35,10 @@ function CreateFrame(_, _, parent)
     frame.SetParent = function(self, value) self.parent = value end
     frame.CreateTexture = region
     frame.CreateFontString = region
-    frame.SetScript = function(self, _, callback) self.callback = callback end
+    frame.SetScript = function(self, event, callback)
+        self.callback = callback
+        if event == "OnUpdate" then compass = self end
+    end
     frame.Show = function(self) self.shown = true end
     frame.Hide = function(self) self.shown = false end
     if parent then
@@ -73,6 +87,7 @@ end
 local addon = { RegisterSettings = noop }
 assert(loadfile("PartyBeacon/Settings.lua"))
 assert(loadfile("PartyBeacon/Core.lua"))("PartyBeacon", addon)
+assert(loadfile("PartyBeacon/Compass.lua"))("PartyBeacon", addon)
 eventFrame.callback(nil, "ADDON_LOADED", "PartyBeacon")
 assert(addon.settings.showNumbers == false)
 addon.settings.showNumbers = true
@@ -112,6 +127,60 @@ eventFrame.callback(nil, "CVAR_UPDATE", "nameplateShowFriendlyPlayers")
 assert(markerNumber("nameplate5") == nil)
 addon.PrintStatus()
 assert(chat[#chat - 1]:find("nameplates: off", 1, true))
+assert(compass.shown and addon.CompassCount() == 2)
+local function cardFor(unit)
+    for _, frame in ipairs(markerFrames) do
+        if frame.parent == compass and frame.unit == unit then return frame end
+    end
+end
+local first, second = cardFor("party1"), cardFor("party2")
+assert(first.name.text == "2. B" and second.name.text == "1. C")
+assert(first.range.text == "10 yd" and first.arrow.shown)
+assert(math.abs(first.fill.rotation - math.pi) < 0.001)
+assert(math.abs(second.fill.rotation - math.pi / 2) < 0.001)
+facing = math.pi / 2
+compass.callback(compass, 0.11)
+assert(math.abs(first.fill.rotation - math.pi / 2) < 0.001)
+positions.party1[4] = 2
+positions.party2[1] = secret
+compass.callback(compass, 0.11)
+assert(not first.arrow.shown and not second.arrow.shown and addon.CompassCount() == 0)
+positions.party1 = { 100, 100, 0, 1 }
+offline.party2 = true
+compass.callback(compass, 0.11)
+assert(first.range.text == "Here" and second.range.text == "Offline")
+offline.party2 = nil
+positions.party2 = { 100, 90, 0, 1 }
+facing = nil
+compass.callback(compass, 0.11)
+assert(second.range.text == "10 yd" and not second.arrow.shown)
+facing = 0
+local platesAPI = C_NamePlate
+C_NamePlate = nil
+enabledNameplates = "1"
+addon.RefreshMarkers()
+assert(compass.shown and addon.CompassCount() == 1)
+C_NamePlate = platesAPI
+addon.settings.alwaysCompass = true
+addon.RefreshMarkers()
+assert(compass.shown and markerNumber("nameplate3") == nil)
+inRaid = true
+addon.RefreshMarkers()
+assert(not compass.shown)
+inRaid = false
+party = {}
+addon.RefreshMarkers()
+assert(not compass.shown)
+party = { "C", "B" }
+addon.RefreshMarkers()
+assert(compass.shown)
+addon.settings.enabled = false
+addon.RefreshMarkers()
+assert(not compass.shown)
+addon.settings.enabled = true
+addon.settings.alwaysCompass = false
+addon.RefreshMarkers()
+assert(not compass.shown and markerNumber("nameplate3") == "2")
 
 enabledNameplates = "1"
 inInstance = true

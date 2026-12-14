@@ -40,7 +40,7 @@ end
 function addon.RegisterSettings()
     local panel = CreateFrame("Frame")
     label(panel, "Party Beacon", 20, -20, "GameFontHighlightLarge")
-    label(panel, "Enable Friendly Player Nameplates to see markers in the open world.", 20, -51,
+    label(panel, "With friendly nameplates off, the compass points toward your party.", 20, -51,
         "GameFontHighlight")
 
     local enabled = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
@@ -61,7 +61,10 @@ function addon.RegisterSettings()
     local heightText = label(panel, "", 20, -233)
     local height = slider(panel, "PartyBeaconHeightSlider", addon.heightRange, 130, -231)
 
-    label(panel, "Preview", 20, -286)
+    local compass = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    compass:SetPoint("TOPLEFT", 15, -252)
+    label(panel, "Always use compass, even with friendly nameplates on", 48, -260)
+    label(panel, "Overhead preview", 20, -286)
     local previews = {}
     for slot = 1, 4 do
         local sample = label(panel, "Party " .. slot, 26 + (slot - 1) * 72, -360, "GameFontHighlight")
@@ -75,6 +78,7 @@ function addon.RegisterSettings()
         local settings = addon.settings
         updating = true
         enabled:SetChecked(settings.enabled)
+        compass:SetChecked(settings.alwaysCompass)
         showNumbers:SetChecked(settings.showNumbers)
         shape:SetText(settings.shape)
         colorMode:SetText(settings.colorMode)
@@ -101,6 +105,10 @@ function addon.RegisterSettings()
     end)
     showNumbers:SetScript("OnClick", function(control)
         addon.settings.showNumbers = not not control:GetChecked()
+        apply()
+    end)
+    compass:SetScript("OnClick", function(control)
+        addon.settings.alwaysCompass = not not control:GetChecked()
         apply()
     end)
     shape:SetScript("OnClick", function()
